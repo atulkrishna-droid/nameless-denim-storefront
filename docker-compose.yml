@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nameless-postgres-dev
+    environment:
+      POSTGRES_DB: nameless_dev
+      POSTGRES_USER: nameless_local
+      POSTGRES_PASSWORD: local_development_only
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - nameless-postgres-dev-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nameless_local -d nameless_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: nameless-postgres-test
+    environment:
+      POSTGRES_DB: nameless_test
+      POSTGRES_USER: nameless_test
+      POSTGRES_PASSWORD: test_database_local_only
+    ports:
+      - "127.0.0.1:54330:5432"
+    volumes:
+      - nameless-postgres-test-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nameless_test -d nameless_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  nameless-postgres-dev-data:
+  nameless-postgres-test-data:

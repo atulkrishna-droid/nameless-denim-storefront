@@ -1,0 +1,1 @@
+ALTER TYPE "FitAttribute" ADD VALUE 'BAGGY';

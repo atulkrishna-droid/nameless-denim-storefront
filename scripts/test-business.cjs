@@ -1,0 +1,34 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+require.extensions['.ts'] = (module, filename) => {
+  const output = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  module._compile(output, filename);
+};
+
+const content = require('../src/data/businessContent.ts');
+const { validateContact, validateTracking } = require('../src/services/businessForms.ts');
+const expectedRoutes = ['/about/', '/contact/', '/help/', '/journal/', '/journal/:slug/', '/stores/', '/track-order/', '/policies/shipping/', '/policies/returns/', '/policies/exchanges/', '/policies/cancellation/', '/policies/terms/', '/policies/privacy/', '/policies/:slug/'];
+const mappedRoutes = Object.values(content.businessRoutes);
+assert.deepEqual(mappedRoutes, expectedRoutes, 'all business routes map to the expected paths');
+assert.equal(new Set(mappedRoutes).size, mappedRoutes.length, 'route map has no duplicate paths');
+assert.equal(content.brandStory.started, '2018');
+assert.equal(content.brandStory.evolved, '2022');
+assert.match(content.brandStory.firstDenim, /Black Denim Project/);
+assert.equal(content.provisionalBusinessDetails.headOffice.address.includes('Bengaluru'), true);
+assert.equal(content.provisionalBusinessDetails.retailOutlet.address.includes('Coimbatore'), true);
+assert.equal(content.journalReferences.length, 4);
+assert.equal(content.journalReferences.every((article) => !Number.isNaN(Date.parse(article.publishedOn))), true);
+assert.equal(content.getJournalReference('unknown'), undefined, 'unknown journal slug returns unavailable');
+assert.equal(content.getPolicyReference('unknown'), undefined, 'unknown policy slug returns unavailable');
+assert.equal(content.policies.length, 6, 'each required policy has a review placeholder');
+assert.equal(content.faqCategories.length, 8);
+assert.deepEqual(validateContact({ name: '', email: '', phone: '', subject: '', message: '' }).name, 'Enter your name.');
+assert.deepEqual(validateContact({ name: 'Ada', email: 'ada@example.com', phone: '+91 9876543210', subject: 'Question', message: 'Please help me.' }), {}, 'valid contact form passes validation');
+assert.equal(Boolean(validateContact({ name: 'Ada', email: 'invalid', phone: '123', subject: '', message: 'short' }).email), true);
+assert.deepEqual(validateTracking({ orderId: 'N-123', email: 'billing@example.com' }), {}, 'valid tracking request passes validation without lookup');
+assert.equal(Boolean(validateTracking({ orderId: '', email: 'invalid' }).orderId), true);
+const app = fs.readFileSync('src/App.tsx', 'utf8');
+assert.equal(expectedRoutes.slice(0, 7).every((route) => Object.values(content.businessRoutes).includes(route)), true, 'content route definitions exist');
+assert.equal(['about', 'contact', 'help', 'journal', 'article', 'stores', 'tracking', 'policy'].every((key) => app.includes(`path={businessRoutes.${key}}`)), true, 'all page components are connected to route map');
+console.log('21 business-content assertions passed');

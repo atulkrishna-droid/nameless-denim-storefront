@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import { sourceCatalogueProducts } from '../src/data/sourceCatalogue.ts';
+import { applyCatalogueQuery, emptyFilters, filterProducts, searchProducts, sortProducts } from '../src/services/catalog.ts';
+
+assert.equal(sourceCatalogueProducts.length, 34, 'the presentation fallback contains each extracted product');
+assert.ok(sourceCatalogueProducts.every((product) => product.sourceImported && product.currentPriceVerification === 'pending'), 'source data remains marked as snapshot/unverified');
+const denim = applyCatalogueQuery(sourceCatalogueProducts, 'denim-jeans', null);
+assert.equal(denim.length, 34, 'Shop All/Denim Jeans scope includes source parent collection');
+const plus = applyCatalogueQuery(sourceCatalogueProducts, 'plus-size-denim', null);
+assert.equal(plus.length, 4, 'Plus Size collection uses actual source memberships');
+assert.ok(searchProducts(sourceCatalogueProducts, 'jet black').length > 0, 'search indexes source product names/descriptions');
+const fit = sourceCatalogueProducts.find((product) => product.fits.length > 0)?.fits[0];
+assert.ok(fit, 'fixture has source fit candidates');
+assert.ok(applyCatalogueQuery(sourceCatalogueProducts, null, fit).every((product) => product.fits.includes(fit)), 'fit discovery links scope products');
+const capturedSize = sourceCatalogueProducts.find((product) => product.variants.length > 0).variants[0].size;
+const sizeResults = filterProducts(sourceCatalogueProducts, { ...emptyFilters, size: capturedSize });
+assert.ok(sizeResults.length > 0 && sizeResults.every((product) => product.variants.some((variant) => variant.size === capturedSize)), 'size filter uses source-listed sizes');
+assert.equal(filterProducts(sourceCatalogueProducts, { ...emptyFilters, availability: 'in-stock' }).length, 0, 'historical availability is not treated as live stock');
+const ascending = sortProducts(sourceCatalogueProducts, 'price-ascending');
+assert.ok(ascending.every((product, index) => index === 0 || ascending[index - 1].currentPriceInr <= product.currentPriceInr), 'price sorting uses captured display values');
+assert.deepEqual(sortProducts(sourceCatalogueProducts, 'name-ascending').map((product) => product.name), [...sourceCatalogueProducts].map((product) => product.name).sort((a, b) => a.localeCompare(b)), 'name sorting is stable and functional');
+console.log('11 catalogue assertions passed');

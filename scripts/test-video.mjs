@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const component = await readFile(new URL('../src/components/home/CampaignVideo.tsx', import.meta.url), 'utf8');
+const styles = await readFile(new URL('../src/styles/index.css', import.meta.url), 'utf8');
+const delivery = new URL('../public/assets/brand/nameless-campaign-web.mp4', import.meta.url);
+const poster = new URL('../public/assets/brand/nameless-campaign-poster.webp', import.meta.url);
+assert.ok((await readFile(delivery)).byteLength > 0, 'optimized owner campaign video exists');
+assert.ok((await readFile(poster)).byteLength > 0, 'owner campaign poster exists');
+assert.match(component, /src="\/assets\/brand\/nameless-campaign-web\.mp4"/, 'player uses optimized owner-provided campaign video');
+assert.match(component, /poster="\/assets\/brand\/nameless-campaign-poster\.webp"/, 'poster is assigned to native video element');
+assert.match(component, /await video\.play\(\)/, 'player attempts browser playback');
+assert.match(component, /video\.muted = false/, 'audible autoplay/play is explicitly attempted');
+assert.match(component, /connection\?\.saveData/, 'data saver skips autoplay');
+assert.match(component, /if \(!video \|\| reduceMotion\)/, 'reduced-motion skips autoplay');
+assert.match(component, /USER_PAUSED_KEY/, 'an explicit pause suppresses later autoplay in the tab session');
+assert.match(component, /Play with sound/, 'blocked autoplay has an accessible sound-on action');
+assert.doesNotMatch(component, /Mute video|Unmute video|Sound off/i, 'no mute/sound-off control is exposed');
+assert.match(styles, /\.campaign-video \{[^}]*aspect-ratio: 9 \/ 16/s, 'campaign container reserves the original portrait ratio');
+assert.match(styles, /\.campaign-video__media \{[^}]*object-fit: cover/s, 'video fills its matching-ratio portrait panel');
+console.log('11 campaign video source, fallback and layout assertions passed');
