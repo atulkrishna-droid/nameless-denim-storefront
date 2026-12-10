@@ -24,11 +24,19 @@ function priceToPaise(priceInr: number): number | null {
   return Number.isSafeInteger(paise) ? paise : null;
 }
 
+function productSizeIdentity(product: Product, variant: ProductVariant): string {
+  return `${product.id}-size-${variant.size}`;
+}
+
+function legacyVariantIdentity(product: Product, variant: ProductVariant): string {
+  return variant.sku || productSizeIdentity(product, variant);
+}
+
 export function makeCartLine(product: Product, variant: ProductVariant | null | undefined, quantity = 1): CartLine | null {
   if (!isPublishableProduct(product) || product.currentPriceInr === null || priceToPaise(product.currentPriceInr) === null || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_CART_QUANTITY) return null;
   if (!variant || variant.verification !== 'verified' || variant.stock !== 'in-stock' || !product.variants.some((item) => item === variant || (item.size === variant.size && item.sku === variant.sku))) return null;
   const image = product.images.find((item) => item.permission === 'approved');
-  const variantId = variant.sku || `${product.id}-size-${variant.size}`;
+  const variantId = productSizeIdentity(product, variant);
   return {
     key: `${product.id}:${variantId}`, productId: product.id, productSlug: product.slug, productName: product.name,
     selectedSize: variant.size, variantId, sku: variant.sku, unitPriceInr: product.currentPriceInr,
@@ -49,11 +57,15 @@ export function makePresentationCartLine(product: Product, size: number, quantit
 
 export function addCartLine(lines: CartLine[], incoming: CartLine): CartLine[] {
   if (!Number.isSafeInteger(incoming.quantity) || incoming.quantity < 1 || incoming.quantity > MAX_CART_QUANTITY || priceToPaise(incoming.unitPriceInr) === null) return lines;
-  const existing = lines.find((line) => line.key === incoming.key);
-  if (existing && existing.quantity + incoming.quantity > MAX_CART_QUANTITY) return lines;
-  return existing
-    ? lines.map((line) => line.key === incoming.key ? { ...line, quantity: line.quantity + incoming.quantity } : line)
-    : [...lines, incoming];
+  const matching = lines.filter((line) => line.key === incoming.key);
+  const existingQuantity = matching.reduce((sum, line) => sum + line.quantity, 0);
+  if (!Number.isSafeInteger(existingQuantity) || existingQuantity + incoming.quantity > MAX_CART_QUANTITY) return lines;
+  const merged: CartLine = { ...(matching[0] ?? incoming), ...incoming, quantity: existingQuantity + incoming.quantity };
+  if (matching.length === 0) return [...lines, merged];
+  const firstIndex = lines.findIndex((line) => line.key === incoming.key);
+  const next = lines.filter((line) => line.key !== incoming.key);
+  next.splice(Math.min(firstIndex, next.length), 0, merged);
+  return next;
 }
 
 export function updateCartQuantity(lines: CartLine[], key: string, quantity: number): CartLine[] {
@@ -93,15 +105,15 @@ export function cartItemCount(lines: CartLine[]): number {
 
 export function validateCartLines(value: unknown, products: Product[]): CartLine[] {
   if (!Array.isArray(value)) return [];
-  const result: CartLine[] = [];
+  let result: CartLine[] = [];
   for (const raw of value) {
     if (!raw || typeof raw !== 'object') continue;
     const item = raw as Partial<CartLine>;
     const product = products.find((candidate) => candidate.id === item.productId && candidate.slug === item.productSlug);
-    const variant = product?.variants.find((candidate) => candidate.verification === 'verified' && candidate.stock === 'in-stock' && candidate.size === item.selectedSize && (candidate.sku || `${product.id}-size-${candidate.size}`) === item.variantId);
+    const variant = product?.variants.find((candidate) => candidate.verification === 'verified' && candidate.stock === 'in-stock' && candidate.size === item.selectedSize && (productSizeIdentity(product, candidate) === item.variantId || legacyVariantIdentity(product, candidate) === item.variantId));
     if (!product || !variant || !Number.isSafeInteger(item.quantity) || (item.quantity as number) < 1) continue;
     const line = makeCartLine(product, variant, item.quantity);
-    if (line) result.push(...addCartLine(result, line));
+    if (line) result = addCartLine(result, line);
   }
   return result;
 }
@@ -110,8 +122,16 @@ export function readCart(products: Product[], storage?: Pick<Storage, 'getItem' 
   try {
     const target = storage === undefined ? (typeof window !== 'undefined' ? window.localStorage : null) : storage;
     if (!target) return [];
-    const parsed: unknown = JSON.parse(target.getItem(CART_STORAGE_KEY) ?? '[]');
-    return validateCartLines(parsed, products);
+    const raw = target.getItem(CART_STORAGE_KEY) ?? '[]';
+    let parsed: unknown;
+    try { parsed = JSON.parse(raw); }
+    catch { try { target.setItem(CART_STORAGE_KEY, '[]'); } catch { /* Keep recovery local if storage is read-only. */ } return []; }
+    const validated = validateCartLines(parsed, products);
+    try {
+      const canonical = JSON.stringify(validated);
+      if (raw !== canonical) target.setItem(CART_STORAGE_KEY, canonical);
+    } catch { /* Validated in-memory items remain usable if storage is read-only. */ }
+    return validated;
   } catch { return []; }
 }
 
@@ -119,18 +139,24 @@ export function readPresentationCart(products: Product[], storage?: Pick<Storage
   try {
     const target = storage === undefined ? (typeof window !== 'undefined' ? window.localStorage : null) : storage;
     if (!target) return [];
-    const parsed: unknown = JSON.parse(target.getItem(PRESENTATION_CART_STORAGE_KEY) ?? '[]');
-    if (!Array.isArray(parsed)) return [];
-    const result: CartLine[] = [];
-    for (const raw of parsed) {
-      if (!raw || typeof raw !== 'object') continue;
-      const item = raw as Partial<CartLine>;
+    const raw = target.getItem(PRESENTATION_CART_STORAGE_KEY) ?? '[]';
+    let parsed: unknown;
+    try { parsed = JSON.parse(raw); }
+    catch { try { target.setItem(PRESENTATION_CART_STORAGE_KEY, '[]'); } catch { /* Keep recovery local if storage is read-only. */ } return []; }
+    let result: CartLine[] = [];
+    if (Array.isArray(parsed)) for (const value of parsed) {
+      if (!value || typeof value !== 'object') continue;
+      const item = value as Partial<CartLine>;
       const product = products.find((candidate) => candidate.id === item.productId && candidate.slug === item.productSlug);
       const line = product && item.availability === 'presentation-only' && Number.isSafeInteger(item.quantity) && (item.quantity as number) > 0
         ? makePresentationCartLine(product, Number(item.selectedSize), item.quantity)
         : null;
-      if (line) result.push(...addCartLine(result, line));
+      if (line) result = addCartLine(result, line);
     }
+    try {
+      const canonical = JSON.stringify(result);
+      if (raw !== canonical) target.setItem(PRESENTATION_CART_STORAGE_KEY, canonical);
+    } catch { /* Validated in-memory items remain usable if storage is read-only. */ }
     return result;
   } catch { return []; }
 }

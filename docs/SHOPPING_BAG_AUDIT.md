@@ -2,34 +2,36 @@
 
 Updated: 2026-12-10
 
-## Changes
+## Root cause and correction
 
-- Real lines retain stable product ID, product slug and selected variant identity (SKU when present, otherwise a product-size identity). Different sizes have different keys; same product/variant additions combine quantity.
-- Presentation lines remain persisted under a different local-storage key from verified real-cart lines. Bag drawer and bag page now render these in explicitly separate groups with independent subtotals. Checkout preview lists presentation lines only; if both bags contain items, approved lines are shown separately and excluded from the preview subtotal.
-- Cart service validates product/variant membership, approval, verified price, in-stock state and integer quantity. Presentation lines require source-snapshot metadata and never pass through real-cart validation.
-- Cart requests are capped at 100 units, matching the existing server request schema. Rapid duplicate submissions for the same line are suppressed briefly; intentional later additions still increment quantity.
-- Quantity changes and removals update persistent state and the cross-component cart event. Malformed JSON restores as an empty bag; stored records are regenerated against the current product/variant data rather than trusted for price or image.
-- Unit prices remain represented in INR, while line totals/subtotals are accumulated as integer paise. Formatting displays up to two decimals only when applicable.
-- Bag screens show product identity, image, selected waist size, unit price, quantity, line total and remove/change-size controls.
-- Server variant readiness now rejects missing SKU, unverified variant/inventory, unavailable stock, non-integer stock values and zero stock. Product readiness rejects unverified status, missing approved image and non-finite/negative transaction prices. Existing server-side checks for publication, inventory quantity and server-calculated totals remain in place.
+The reported Bag (1) → Bag (3) jump came from cart hydration. Both `validateCartLines` and presentation-cart restoration appended `...addCartLine(result, line)` to the accumulated result. `addCartLine` returns the complete updated bag; when a second distinct line was restored, the first line was appended a second time. `useCart` dispatches a storage synchronization event after an add, causing the bad rehydration immediately after the write.
 
-## Verification
+Hydration now merges each validated line once, writes the canonical result back to storage and remains idempotent on repeated synchronization. Real cart line identity is product ID plus selected size. Previously stored SKU-based identities migrate to the canonical product-size identity. Duplicate valid legacy lines consolidate their quantities; malformed JSON is safely cleared.
 
-`npm run test:commerce` passes 51 commerce and backend purchase-gate assertions, including:
+## Preserved behavior
 
-- Add, same-variant increment and separate-size identity.
-- Missing/foreign variants, unknown inventory, unverified price and quantity limit rejection.
-- Quantity increase/decrease, removal, line total, multi-line subtotal and bag count.
-- Persist/restore, corrupted JSON recovery and catalogue revalidation.
-- Separate real/presentation storage and rejection of presentation lines from real-cart validation.
-- Backend product and variant readiness checks.
-- Rapid duplicate-add suppression, cooldown expiry, and separation between real and presentation add attempts.
+- Real lines require a publishable product, verified price, verified in-stock variant and valid quantity. Product and variant data are regenerated from the current catalogue during hydration; stored prices and images are not trusted.
+- Presentation lines remain in separate storage and cannot pass real-cart validation or create real orders.
+- Same product and size additions increment one line. Different sizes use separate lines. Quantity changes, removal, count and subtotal are line-specific; money arithmetic uses integer paise.
+- Rapid duplicate submissions for the same line are suppressed briefly. Existing backend purchase gates are unchanged.
 
-`npm run typecheck` and `npm run build` passed. `npm run test:database` did not run because `DATABASE_URL_TEST` is unset. `npm run test:server` failed before subtests; the current execution environment denies the loopback listener. No live database or browser integration was available.
+## Verification — 2026-12-10
+
+- `npm run test:commerce` passed. Coverage includes distinct products, repeated same-variant additions, separate sizes, individual quantity updates/removal, count/subtotal, persistence, repeated hydration, legacy identity migration, duplicate-line consolidation, corrupted storage and presentation-cart separation.
+- `npm run test:navigation` passed (9 assertions).
+- `npm run test:catalogue` passed (11 assertions).
+- `npm run test:migration` passed (34 products, 188 variants and 198 image associations validated).
+- `npm run test:video` passed (11 assertions).
+- `npm run test:business` passed (21 assertions).
+- `npm run db:validate`, `npm run typecheck`, `npm run build` and `npm audit --offline` passed; offline audit reported 0 vulnerabilities.
+- `npm run test:server` compiled the server, but its API test file exited before reporting subtests; the runner supplied only a generic `test failed` result.
+- `npm run test:database` did not run because `DATABASE_URL_TEST` is unset.
+
+No live database or browser integration was exercised as part of this cart fix.
 
 ## Current limits
 
 - The approved published catalogue is empty. Imported source snapshot products are presentation-only; their prices and size observations do not represent live transaction prices or stock.
-- Authenticated persistent cart API exists, but the guest storefront bag is not synchronized to it. Do not represent local persistence as account synchronization.
+- Authenticated persistent cart API exists, but the guest storefront bag is not synchronized to it. Local persistence is not account synchronization.
 - Payment, order creation, reservation, fulfilment and checkout submission remain disabled.
 - UI/touch behavior and browser storage across a real browser restart were not visually tested in this environment.
